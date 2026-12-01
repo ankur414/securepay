@@ -1,6 +1,7 @@
 const express = require("express");
 const path = require("path");
 const Database = require("better-sqlite3");
+const bcrypt = require("bcryptjs");
 
 const app = express();
 const PORT = 3000;
@@ -13,6 +14,15 @@ db.exec(`
     description TEXT NOT NULL,
     amount REAL NOT NULL,
     type TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )
 `);
@@ -54,6 +64,32 @@ app.post("/api/transactions", function (req, res) {
     amount: amount,
     type: type
   });
+});
+
+app.post("/api/register", function (req, res) {
+  const username = req.body.username;
+  const password = req.body.password;
+
+  if (typeof username !== "string" || !/^[a-zA-Z0-9_]{3,30}$/.test(username)) {
+    return res.status(400).json({ error: "Username must be 3-30 letters, numbers or underscores." });
+  }
+
+  if (typeof password !== "string" || password.length < 8 || password.length > 72) {
+    return res.status(400).json({ error: "Password must be 8-72 characters." });
+  }
+
+  const existing = db.prepare("SELECT id FROM users WHERE username = ?").get(username);
+  if (existing) {
+    return res.status(409).json({ error: "Username already taken." });
+  }
+
+  const passwordHash = bcrypt.hashSync(password, 10);
+
+  const result = db
+    .prepare("INSERT INTO users (username, password_hash) VALUES (?, ?)")
+    .run(username, passwordHash);
+
+  res.status(201).json({ id: Number(result.lastInsertRowid), username: username });
 });
 
 app.listen(PORT, function () {
