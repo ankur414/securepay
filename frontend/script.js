@@ -5,5 +5,11 @@ form.addEventListener("submit", function(event){
     const description = document.getElementById("description").value;
     const amount = document.getElementById("amount").value;
     const type =document.getElementById("type").value;
-    console.log(description,amount,type);
+    
+    const list = document.getElementById("transaction-list");
+    const item = document.createElement("li");
+    item.textContent=description + " : $" + amount + " (" + type + ")";
+    list.appendChild(item);
+
+    form.reset(); 
 });
