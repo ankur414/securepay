@@ -1,13 +1,30 @@
 const express = require("express");
 const path = require("path");
+const Database = require("better-sqlite3");
+
 const app = express();
 const PORT = 3000;
+
+const db = new Database(path.join(__dirname, "securepay.db"));
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    description TEXT NOT NULL,
+    amount REAL NOT NULL,
+    type TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "..", "frontend")));
-const transactions = [];
 
 app.get("/api/transactions", function (req, res) {
-  res.json(transactions);
+  const rows = db
+    .prepare("SELECT id, description, amount, type FROM transactions ORDER BY id")
+    .all();
+  res.json(rows);
 });
 
 app.post("/api/transactions", function (req, res) {
@@ -27,17 +44,18 @@ app.post("/api/transactions", function (req, res) {
     return res.status(400).json({ error: "Type must be income or expense." });
   }
 
-  const transaction = {
-    id: transactions.length + 1,
+  const result = db
+    .prepare("INSERT INTO transactions (description, amount, type) VALUES (?, ?, ?)")
+    .run(description.trim(), amount, type);
+
+  res.status(201).json({
+    id: Number(result.lastInsertRowid),
     description: description.trim(),
     amount: amount,
     type: type
-  };
-  transactions.push(transaction);
-  res.status(201).json(transaction);
+  });
 });
 
 app.listen(PORT, function () {
   console.log("Server running on port " + PORT);
 });
- 
