@@ -1,10 +1,21 @@
+require("dotenv").config();
+
 const express = require("express");
 const path = require("path");
 const Database = require("better-sqlite3");
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 
 const app = express();
 const PORT = 3000;
+
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  console.error("JWT_SECRET is missing. Add it to backend/.env");
+  process.exit(1);
+}
+
+const DUMMY_HASH = bcrypt.hashSync("dummy-password", 10);
 
 const db = new Database(path.join(__dirname, "securepay.db"));
 
@@ -29,6 +40,22 @@ db.exec(`
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "..", "frontend")));
+
+function requireAuth(req, res, next) {
+  const header = req.headers.authorization || "";
+  const parts = header.split(" ");
+
+  if (parts[0] !== "Bearer" || !parts[1]) {
+    return res.status(401).json({ error: "Login required." });
+  }
+
+  try {
+    req.user = jwt.verify(parts[1], JWT_SECRET);
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: "Invalid or expired token." });
+  }
+}
 
 app.get("/api/transactions", function (req, res) {
   const rows = db
@@ -90,6 +117,38 @@ app.post("/api/register", function (req, res) {
     .run(username, passwordHash);
 
   res.status(201).json({ id: Number(result.lastInsertRowid), username: username });
+});
+
+app.post("/api/login", function (req, res) {
+  const username = req.body.username;
+  const password = req.body.password;
+
+  if (typeof username !== "string" || typeof password !== "string") {
+    return res.status(400).json({ error: "Username and password are required." });
+  }
+
+  const user = db
+    .prepare("SELECT id, username, password_hash FROM users WHERE username = ?")
+    .get(username);
+
+  const hashToCheck = user ? user.password_hash : DUMMY_HASH;
+  const passwordMatches = bcrypt.compareSync(password, hashToCheck);
+
+  if (!user || !passwordMatches) {
+    return res.status(401).json({ error: "Invalid username or password." });
+  }
+
+  const token = jwt.sign(
+    { id: user.id, username: user.username },
+    JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+
+  res.json({ token: token });
+});
+
+app.get("/api/me", requireAuth, function (req, res) {
+  res.json({ id: req.user.id, username: req.user.username });
 });
 
 app.listen(PORT, function () {
