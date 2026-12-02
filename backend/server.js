@@ -8,6 +8,7 @@ const jwt = require("jsonwebtoken");
 
 const app = express();
 const PORT = 3000;
+const STARTING_BALANCE_CENTS = 100000;
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -20,21 +21,24 @@ const DUMMY_HASH = bcrypt.hashSync("dummy-password", 10);
 const db = new Database(path.join(__dirname, "securepay.db"));
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS transactions (
+  CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    description TEXT NOT NULL,
-    amount REAL NOT NULL,
-    type TEXT NOT NULL,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    balance_cents INTEGER NOT NULL DEFAULT 100000,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )
 `);
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
+  CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    user_id INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    amount REAL NOT NULL,
+    type TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id)
   )
 `);
 
@@ -57,42 +61,6 @@ function requireAuth(req, res, next) {
   }
 }
 
-app.get("/api/transactions", function (req, res) {
-  const rows = db
-    .prepare("SELECT id, description, amount, type FROM transactions ORDER BY id")
-    .all();
-  res.json(rows);
-});
-
-app.post("/api/transactions", function (req, res) {
-  const description = req.body.description;
-  const amount = req.body.amount;
-  const type = req.body.type;
-
-  if (typeof description !== "string" || description.trim() === "") {
-    return res.status(400).json({ error: "Description is required." });
-  }
-
-  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
-    return res.status(400).json({ error: "Amount must be a number greater than 0." });
-  }
-
-  if (type !== "income" && type !== "expense") {
-    return res.status(400).json({ error: "Type must be income or expense." });
-  }
-
-  const result = db
-    .prepare("INSERT INTO transactions (description, amount, type) VALUES (?, ?, ?)")
-    .run(description.trim(), amount, type);
-
-  res.status(201).json({
-    id: Number(result.lastInsertRowid),
-    description: description.trim(),
-    amount: amount,
-    type: type
-  });
-});
-
 app.post("/api/register", function (req, res) {
   const username = req.body.username;
   const password = req.body.password;
@@ -113,8 +81,8 @@ app.post("/api/register", function (req, res) {
   const passwordHash = bcrypt.hashSync(password, 10);
 
   const result = db
-    .prepare("INSERT INTO users (username, password_hash) VALUES (?, ?)")
-    .run(username, passwordHash);
+    .prepare("INSERT INTO users (username, password_hash, balance_cents) VALUES (?, ?, ?)")
+    .run(username, passwordHash, STARTING_BALANCE_CENTS);
 
   res.status(201).json({ id: Number(result.lastInsertRowid), username: username });
 });
@@ -148,7 +116,51 @@ app.post("/api/login", function (req, res) {
 });
 
 app.get("/api/me", requireAuth, function (req, res) {
-  res.json({ id: req.user.id, username: req.user.username });
+  const user = db
+    .prepare("SELECT id, username, balance_cents FROM users WHERE id = ?")
+    .get(req.user.id);
+
+  if (!user) {
+    return res.status(401).json({ error: "Account not found." });
+  }
+
+  res.json(user);
+});
+
+app.get("/api/transactions", requireAuth, function (req, res) {
+  const rows = db
+    .prepare("SELECT id, description, amount, type FROM transactions WHERE user_id = ? ORDER BY id")
+    .all(req.user.id);
+  res.json(rows);
+});
+
+app.post("/api/transactions", requireAuth, function (req, res) {
+  const description = req.body.description;
+  const amount = req.body.amount;
+  const type = req.body.type;
+
+  if (typeof description !== "string" || description.trim() === "") {
+    return res.status(400).json({ error: "Description is required." });
+  }
+
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ error: "Amount must be a number greater than 0." });
+  }
+
+  if (type !== "income" && type !== "expense") {
+    return res.status(400).json({ error: "Type must be income or expense." });
+  }
+
+  const result = db
+    .prepare("INSERT INTO transactions (user_id, description, amount, type) VALUES (?, ?, ?, ?)")
+    .run(req.user.id, description.trim(), amount, type);
+
+  res.status(201).json({
+    id: Number(result.lastInsertRowid),
+    description: description.trim(),
+    amount: amount,
+    type: type
+  });
 });
 
 app.listen(PORT, function () {
