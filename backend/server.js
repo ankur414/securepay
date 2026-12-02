@@ -8,8 +8,10 @@ const jwt = require("jsonwebtoken");
 
 const app = express();
 const PORT = 3000;
-const STARTING_BALANCE_CENTS = 100000;
-const MAX_TRANSFER_CENTS = 100000000;
+
+// All money is stored as whole paise (100 paise = Rs 1). Never as decimals.
+const STARTING_BALANCE_PAISE = 100000; // Rs 1,000.00 of mock money
+const MAX_TRANSFER_PAISE = 100000000; // Rs 10,00,000.00 per transfer
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -26,7 +28,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    balance_cents INTEGER NOT NULL DEFAULT 100000,
+    balance_paise INTEGER NOT NULL DEFAULT 100000,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )
 `);
@@ -48,7 +50,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sender_id INTEGER NOT NULL,
     recipient_id INTEGER NOT NULL,
-    amount_cents INTEGER NOT NULL,
+    amount_paise INTEGER NOT NULL,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (sender_id) REFERENCES users(id),
     FOREIGN KEY (recipient_id) REFERENCES users(id)
@@ -94,8 +96,8 @@ app.post("/api/register", function (req, res) {
   const passwordHash = bcrypt.hashSync(password, 10);
 
   const result = db
-    .prepare("INSERT INTO users (username, password_hash, balance_cents) VALUES (?, ?, ?)")
-    .run(username, passwordHash, STARTING_BALANCE_CENTS);
+    .prepare("INSERT INTO users (username, password_hash, balance_paise) VALUES (?, ?, ?)")
+    .run(username, passwordHash, STARTING_BALANCE_PAISE);
 
   res.status(201).json({ id: Number(result.lastInsertRowid), username: username });
 });
@@ -130,7 +132,7 @@ app.post("/api/login", function (req, res) {
 
 app.get("/api/me", requireAuth, function (req, res) {
   const user = db
-    .prepare("SELECT id, username, balance_cents FROM users WHERE id = ?")
+    .prepare("SELECT id, username, balance_paise FROM users WHERE id = ?")
     .get(req.user.id);
 
   if (!user) {
@@ -176,24 +178,25 @@ app.post("/api/transactions", requireAuth, function (req, res) {
   });
 });
 
-const runTransfer = db.transaction(function (senderId, recipientId, cents) {
+const runTransfer = db.transaction(function (senderId, recipientId, paise) {
   const debit = db
-    .prepare("UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?")
-    .run(cents, senderId, cents);
+    .prepare("UPDATE users SET balance_paise = balance_paise - ? WHERE id = ? AND balance_paise >= ?")
+    .run(paise, senderId, paise);
 
   if (debit.changes === 0) {
     return false;
   }
 
-  db.prepare("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?")
-    .run(cents, recipientId);
+  db.prepare("UPDATE users SET balance_paise = balance_paise + ? WHERE id = ?")
+    .run(paise, recipientId);
 
-  db.prepare("INSERT INTO transfers (sender_id, recipient_id, amount_cents) VALUES (?, ?, ?)")
-    .run(senderId, recipientId, cents);
+  db.prepare("INSERT INTO transfers (sender_id, recipient_id, amount_paise) VALUES (?, ?, ?)")
+    .run(senderId, recipientId, paise);
 
   return true;
 });
 
+// The request sends rupees (for example 25.50). The server converts to paise.
 app.post("/api/transfer", requireAuth, function (req, res) {
   const to = req.body.to;
   const amount = req.body.amount;
@@ -206,13 +209,13 @@ app.post("/api/transfer", requireAuth, function (req, res) {
     return res.status(400).json({ error: "Amount must be a number greater than 0." });
   }
 
-  const cents = Math.round(amount * 100);
+  const paise = Math.round(amount * 100);
 
-  if (Math.abs(amount * 100 - cents) > 0.000001) {
+  if (Math.abs(amount * 100 - paise) > 0.000001) {
     return res.status(400).json({ error: "Amount can have at most 2 decimal places." });
   }
 
-  if (cents < 1 || cents > MAX_TRANSFER_CENTS) {
+  if (paise < 1 || paise > MAX_TRANSFER_PAISE) {
     return res.status(400).json({ error: "Amount is out of range." });
   }
 
@@ -228,25 +231,25 @@ app.post("/api/transfer", requireAuth, function (req, res) {
     return res.status(400).json({ error: "You cannot send money to yourself." });
   }
 
-  const ok = runTransfer(req.user.id, recipient.id, cents);
+  const ok = runTransfer(req.user.id, recipient.id, paise);
 
   if (!ok) {
     return res.status(400).json({ error: "Insufficient balance." });
   }
 
-  const me = db.prepare("SELECT balance_cents FROM users WHERE id = ?").get(req.user.id);
+  const me = db.prepare("SELECT balance_paise FROM users WHERE id = ?").get(req.user.id);
 
   res.status(201).json({
     sent_to: recipient.username,
-    amount_cents: cents,
-    new_balance_cents: me.balance_cents
+    amount_paise: paise,
+    new_balance_paise: me.balance_paise
   });
 });
 
 app.get("/api/transfers", requireAuth, function (req, res) {
   const rows = db
     .prepare(`
-      SELECT t.id, t.amount_cents, t.created_at,
+      SELECT t.id, t.amount_paise, t.created_at,
              s.username AS sender, r.username AS recipient
       FROM transfers t
       JOIN users s ON s.id = t.sender_id
