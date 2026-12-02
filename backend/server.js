@@ -5,6 +5,7 @@ const path = require("path");
 const Database = require("better-sqlite3");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const cookieParser = require("cookie-parser");
 
 const app = express();
 const PORT = 3000;
@@ -58,20 +59,20 @@ db.exec(`
 `);
 
 app.use(express.json());
+app.use(cookieParser());
 app.use(express.static(path.join(__dirname, "..", "frontend")));
 
 function requireAuth(req, res, next) {
-  const header = req.headers.authorization || "";
-  const parts = header.split(" ");
+  const token = req.cookies.token;
 
-  if (parts[0] !== "Bearer" || !parts[1]) {
-    return res.status(401).json({ error: "Login required." });
+  if(!token){
+    return res.status(401).json({ error: "Login Required." });
   }
-
-  try {
-    req.user = jwt.verify(parts[1], JWT_SECRET);
+  try{
+    req.user = jwt.verify(token,JWT_SECRET);
     next();
-  } catch (err) {
+  }
+  catch (err){
     return res.status(401).json({ error: "Invalid or expired token." });
   }
 }
@@ -127,7 +128,13 @@ app.post("/api/login", function (req, res) {
     { expiresIn: "1h" }
   );
 
-  res.json({ token: token });
+  res.cookie("token", token, {
+    httpOnly:true,
+    sameSite:"strict",
+    secure: process.env.NODE_ENV==="production",
+    maxAge: 60*60*1000
+  });
+  res.json({ username: user.username });
 });
 
 app.get("/api/me", requireAuth, function (req, res) {
@@ -260,6 +267,11 @@ app.get("/api/transfers", requireAuth, function (req, res) {
     .all(req.user.id, req.user.id);
 
   res.json(rows);
+});
+
+app.post("/api/logut", function(req,res){
+  res.clearCookie("token");
+  res.json({ ok: true });
 });
 
 app.use(function (err, req, res, next) {
