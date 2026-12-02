@@ -9,6 +9,7 @@ const jwt = require("jsonwebtoken");
 const app = express();
 const PORT = 3000;
 const STARTING_BALANCE_CENTS = 100000;
+const MAX_TRANSFER_CENTS = 100000000;
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -39,6 +40,18 @@ db.exec(`
     type TEXT NOT NULL,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id)
+  )
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id INTEGER NOT NULL,
+    recipient_id INTEGER NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (sender_id) REFERENCES users(id),
+    FOREIGN KEY (recipient_id) REFERENCES users(id)
   )
 `);
 
@@ -160,6 +173,97 @@ app.post("/api/transactions", requireAuth, function (req, res) {
     description: description.trim(),
     amount: amount,
     type: type
+  });
+});
+
+const runTransfer = db.transaction(function (senderId, recipientId, cents) {
+  const debit = db
+    .prepare("UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?")
+    .run(cents, senderId, cents);
+
+  if (debit.changes === 0) {
+    return false;
+  }
+
+  db.prepare("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?")
+    .run(cents, recipientId);
+
+  db.prepare("INSERT INTO transfers (sender_id, recipient_id, amount_cents) VALUES (?, ?, ?)")
+    .run(senderId, recipientId, cents);
+
+  return true;
+});
+
+app.post("/api/transfer", requireAuth, function (req, res) {
+  const to = req.body.to;
+  const amount = req.body.amount;
+
+  if (typeof to !== "string" || to.trim() === "") {
+    return res.status(400).json({ error: "Recipient username is required." });
+  }
+
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ error: "Amount must be a number greater than 0." });
+  }
+
+  const cents = Math.round(amount * 100);
+
+  if (Math.abs(amount * 100 - cents) > 0.000001) {
+    return res.status(400).json({ error: "Amount can have at most 2 decimal places." });
+  }
+
+  if (cents < 1 || cents > MAX_TRANSFER_CENTS) {
+    return res.status(400).json({ error: "Amount is out of range." });
+  }
+
+  const recipient = db
+    .prepare("SELECT id, username FROM users WHERE username = ?")
+    .get(to.trim());
+
+  if (!recipient) {
+    return res.status(404).json({ error: "Recipient not found." });
+  }
+
+  if (recipient.id === req.user.id) {
+    return res.status(400).json({ error: "You cannot send money to yourself." });
+  }
+
+  const ok = runTransfer(req.user.id, recipient.id, cents);
+
+  if (!ok) {
+    return res.status(400).json({ error: "Insufficient balance." });
+  }
+
+  const me = db.prepare("SELECT balance_cents FROM users WHERE id = ?").get(req.user.id);
+
+  res.status(201).json({
+    sent_to: recipient.username,
+    amount_cents: cents,
+    new_balance_cents: me.balance_cents
+  });
+});
+
+app.get("/api/transfers", requireAuth, function (req, res) {
+  const rows = db
+    .prepare(`
+      SELECT t.id, t.amount_cents, t.created_at,
+             s.username AS sender, r.username AS recipient
+      FROM transfers t
+      JOIN users s ON s.id = t.sender_id
+      JOIN users r ON r.id = t.recipient_id
+      WHERE t.sender_id = ? OR t.recipient_id = ?
+      ORDER BY t.id DESC
+    `)
+    .all(req.user.id, req.user.id);
+
+  res.json(rows);
+});
+
+app.use(function (err, req, res, next) {
+  console.error("Error:", err.message);
+  const status = err.status && err.status < 500 ? err.status : 500;
+  res.status(status).json({
+    error: status === 500 ? "Something went wrong." : "Invalid request."
   });
 });
 
