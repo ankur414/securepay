@@ -31,6 +31,21 @@
       </form>
     </div>
 
+
+    <div id="disable-box" class="hidden">
+      <h2>Turn off</h2>
+      <p class="muted">To turn off 2-step verification, confirm it's you with your password and a current code.</p>
+      <form id="disable-form" novalidate>
+        <label for="disable-password">Password</label>
+        <input id="disable-password" type="password" autocomplete="current-password">
+
+        <label for="disable-code">6-digit code</label>
+        <input id="disable-code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+
+        <button type="submit" id="disable-btn" class="primary">Turn off 2-step verification</button>
+      </form>
+    </div>
+
     <p id="message" class="message" role="alert"></p>
   </main>
   <script src="security.js"></script>

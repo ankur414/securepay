@@ -9,6 +9,7 @@ const jwt = require("jsonwebtoken");
 const cookieParser = require("cookie-parser");
 const QRCode = require("qrcode");
 const { authenticator } = require("otplib");
+const { type } = require("os");
 
 authenticator.options = { window: 1 };
 
@@ -251,6 +252,35 @@ app.post("/api/2fa/enable", requireAuth, function (req, res) {
   db.prepare("UPDATE users SET totp_enabled = 1 WHERE id = ?").run(user.id);
   res.json({ enabled: true });
 });
+
+
+app.post("/api/2fa/disable", requireAuth, function (req, res) {
+  const password = req.body.password;
+  const code = req.body.code;
+
+  if (typeof password !== "string" || typeof code !== "string" || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: "Enter your password and the 6-digit code." });
+  }
+
+  const user = db
+    .prepare("SELECT id, password_hash, totp_secret_enc, totp_enabled FROM users WHERE id = ?")
+    .get(req.user.id);
+
+  if (!user || user.totp_enabled !== 1 || !user.totp_secret_enc) {
+    return res.status(400).json({ error: "2-step verification is not on." });
+  }
+
+  const passwordOk = bcrypt.compareSync(password, user.password_hash);
+  const codeOk = authenticator.check(code, decryptSecret(user.totp_secret_enc));
+
+  if (!passwordOk || !codeOk) {
+    return res.status(400).json({ error: "Incorrect password or code." });
+  }
+
+  db.prepare("UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL WHERE id = ?").run(user.id);
+  res.json({ enabled: false });
+});
+
 
 app.get("/api/transactions", requireAuth, function (req, res) {
   const rows = db
