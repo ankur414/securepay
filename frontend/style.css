@@ -105,3 +105,78 @@ font-size: 32px;
 font-weight: bold;
 color: #1f3a5f;
 }
+h2 {
+  font-size: 18px;
+  color: #1f3a5f;
+  margin: 24px 0 8px;
+}
+
+.hidden {
+  display: none;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+.row button {
+  flex: 1;
+  width: auto;
+  margin-top: 0;
+  height: 48px;
+  padding: 0 12px;
+  font-size: 16px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+button.secondary {
+  background: #e8edf3;
+  color: #1f3a5f;
+  border: none;
+}
+
+.confirm-box {
+  background: #fff8e5;
+  border: 1px solid #f0d58a;
+  border-radius: 10px;
+  padding: 16px;
+  margin-top: 16px;
+}
+
+.confirm-box p {
+  margin: 0 0 12px;
+  font-weight: bold;
+}
+
+.message.success {
+  color: #1b7a3d;
+}
+
+.history {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.history li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid #e8edf3;
+}
+
+.amount {
+  font-weight: bold;
+}
+
+.amount.out {
+  color: #b00020;
+}
+
+.amount.in {
+  color: #1b7a3d;
+}

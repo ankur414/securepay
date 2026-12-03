@@ -20,6 +20,31 @@
       <span id="balance" class="balance">...</span>
     </div>
 
+    <h2>Send money</h2>
+    <form id="send-form" novalidate>
+      <label for="to">Recipient username</label>
+      <input id="to" type="text" autocapitalize="none" spellcheck="false" autocomplete="off">
+
+      <label for="amount">Amount (₹)</label>
+      <input id="amount" type="text" inputmode="decimal" placeholder="0.00" autocomplete="off">
+
+      <button type="submit" id="review-btn" class="primary">Review</button>
+    </form>
+
+    <div id="confirm-box" class="confirm-box hidden">
+      <p id="confirm-text"></p>
+      <div class="row">
+        <button type="button" id="confirm-btn" class="primary">Confirm and send</button>
+        <button type="button" id="cancel-btn" class="secondary">Cancel</button>
+      </div>
+    </div>
+
+    <p id="message" class="message" role="alert"></p>
+
+    <h2>Recent activity</h2>
+    <p id="empty" class="muted">No transfers yet.</p>
+    <ul id="history" class="history"></ul>
+
     <p class="muted small">Demo app. This is mock money.</p>
   </main>
   <script src="dashboard.js"></script>
