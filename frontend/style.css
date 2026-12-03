@@ -180,3 +180,17 @@ button.secondary {
 .amount.in {
   color: #1b7a3d;
 }
+a.link-btn{
+  color: #1f3a5f;
+  text-decoration: underline;
+}
+
+.qr{
+  text-align: center;
+  margin: 12px 0;
+}
+
+.qr img{
+  width: 200px;
+  height: 200px;
+}

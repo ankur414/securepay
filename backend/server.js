@@ -2,22 +2,50 @@ require("dotenv").config();
 
 const express = require("express");
 const path = require("path");
+const crypto = require("crypto");
 const Database = require("better-sqlite3");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const cookieParser = require("cookie-parser");
+const QRCode = require("qrcode");
+const { authenticator } = require("otplib");
+
+authenticator.options = { window: 1 };
 
 const app = express();
 const PORT = 3000;
 
 // All money is stored as whole paise (100 paise = Rs 1). Never as decimals.
-const STARTING_BALANCE_PAISE = 100000; // Rs 1,000.00 of mock money
-const MAX_TRANSFER_PAISE = 100000000; // Rs 10,00,000.00 per transfer
+const STARTING_BALANCE_PAISE = 100000;
+const MAX_TRANSFER_PAISE = 100000000;
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
   console.error("JWT_SECRET is missing. Add it to backend/.env");
   process.exit(1);
+}
+
+const TOTP_ENC_KEY_HEX = process.env.TOTP_ENC_KEY;
+if (!TOTP_ENC_KEY_HEX || TOTP_ENC_KEY_HEX.length !== 64) {
+  console.error("TOTP_ENC_KEY is missing or not 64 characters. Add it to backend/.env");
+  process.exit(1);
+}
+const TOTP_ENC_KEY = Buffer.from(TOTP_ENC_KEY_HEX, "hex");
+
+function encryptSecret(plain) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", TOTP_ENC_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [iv, tag, encrypted].map(function (b) { return b.toString("hex"); }).join(":");
+}
+
+function decryptSecret(stored) {
+  const parts = stored.split(":");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", TOTP_ENC_KEY, Buffer.from(parts[0], "hex"));
+  decipher.setAuthTag(Buffer.from(parts[1], "hex"));
+  const decrypted = Buffer.concat([decipher.update(Buffer.from(parts[2], "hex")), decipher.final()]);
+  return decrypted.toString("utf8");
 }
 
 const DUMMY_HASH = bcrypt.hashSync("dummy-password", 10);
@@ -33,6 +61,14 @@ db.exec(`
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )
 `);
+
+const userColumns = db.prepare("PRAGMA table_info(users)").all().map(function (c) { return c.name; });
+if (!userColumns.includes("totp_secret_enc")) {
+  db.exec("ALTER TABLE users ADD COLUMN totp_secret_enc TEXT");
+}
+if (!userColumns.includes("totp_enabled")) {
+  db.exec("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS transactions (
@@ -65,14 +101,14 @@ app.use(express.static(path.join(__dirname, "..", "frontend")));
 function requireAuth(req, res, next) {
   const token = req.cookies.token;
 
-  if(!token){
-    return res.status(401).json({ error: "Login Required." });
+  if (!token) {
+    return res.status(401).json({ error: "Login required." });
   }
-  try{
-    req.user = jwt.verify(token,JWT_SECRET);
+
+  try {
+    req.user = jwt.verify(token, JWT_SECRET);
     next();
-  }
-  catch (err){
+  } catch (err) {
     return res.status(401).json({ error: "Invalid or expired token." });
   }
 }
@@ -129,24 +165,91 @@ app.post("/api/login", function (req, res) {
   );
 
   res.cookie("token", token, {
-    httpOnly:true,
-    sameSite:"strict",
-    secure: process.env.NODE_ENV==="production",
-    maxAge: 60*60*1000
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 60 * 60 * 1000
   });
+
   res.json({ username: user.username });
+});
+
+app.post("/api/logout", function (req, res) {
+  res.clearCookie("token");
+  res.json({ ok: true });
 });
 
 app.get("/api/me", requireAuth, function (req, res) {
   const user = db
-    .prepare("SELECT id, username, balance_paise FROM users WHERE id = ?")
+    .prepare("SELECT id, username, balance_paise, totp_enabled FROM users WHERE id = ?")
     .get(req.user.id);
 
   if (!user) {
     return res.status(401).json({ error: "Account not found." });
   }
 
-  res.json(user);
+  res.json({
+    id: user.id,
+    username: user.username,
+    balance_paise: user.balance_paise,
+    twofa_enabled: user.totp_enabled === 1
+  });
+});
+
+app.post("/api/2fa/setup", requireAuth, async function (req, res, next) {
+  try {
+    const user = db
+      .prepare("SELECT id, username, totp_enabled FROM users WHERE id = ?")
+      .get(req.user.id);
+
+    if (!user) {
+      return res.status(401).json({ error: "Account not found." });
+    }
+
+    if (user.totp_enabled === 1) {
+      return res.status(400).json({ error: "2-step verification is already on." });
+    }
+
+    const secret = authenticator.generateSecret();
+    db.prepare("UPDATE users SET totp_secret_enc = ? WHERE id = ?")
+      .run(encryptSecret(secret), user.id);
+
+    const uri = authenticator.keyuri(user.username, "SecurePay", secret);
+    const qr = await QRCode.toDataURL(uri);
+
+    res.json({ qr: qr, secret: secret });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post("/api/2fa/enable", requireAuth, function (req, res) {
+  const code = req.body.code;
+
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: "Enter the 6-digit code from your app." });
+  }
+
+  const user = db
+    .prepare("SELECT id, totp_secret_enc, totp_enabled FROM users WHERE id = ?")
+    .get(req.user.id);
+
+  if (!user || !user.totp_secret_enc) {
+    return res.status(400).json({ error: "Start the setup first." });
+  }
+
+  if (user.totp_enabled === 1) {
+    return res.status(400).json({ error: "2-step verification is already on." });
+  }
+
+  const secret = decryptSecret(user.totp_secret_enc);
+
+  if (!authenticator.check(code, secret)) {
+    return res.status(400).json({ error: "Incorrect code. Try the newest code." });
+  }
+
+  db.prepare("UPDATE users SET totp_enabled = 1 WHERE id = ?").run(user.id);
+  res.json({ enabled: true });
 });
 
 app.get("/api/transactions", requireAuth, function (req, res) {
@@ -203,7 +306,6 @@ const runTransfer = db.transaction(function (senderId, recipientId, paise) {
   return true;
 });
 
-// The request sends rupees (for example 25.50). The server converts to paise.
 app.post("/api/transfer", requireAuth, function (req, res) {
   const to = req.body.to;
   const amount = req.body.amount;
@@ -267,11 +369,6 @@ app.get("/api/transfers", requireAuth, function (req, res) {
     .all(req.user.id, req.user.id);
 
   res.json(rows);
-});
-
-app.post("/api/logut", function(req,res){
-  res.clearCookie("token");
-  res.json({ ok: true });
 });
 
 app.use(function (err, req, res, next) {

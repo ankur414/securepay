@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SecurePay - Security</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <div class="topbar">
+      <h1>Security</h1>
+      <a href="dashboard.html" class="link-btn">Back</a>
+    </div>
+
+    <h2>2-step verification</h2>
+    <p id="status" class="muted">Loading...</p>
+
+    <button type="button" id="start-btn" class="primary hidden">Turn on</button>
+
+    <div id="setup-box" class="hidden">
+      <p>1. Open Google Authenticator or Microsoft Authenticator on your phone and add an account by scanning this code.</p>
+      <div class="qr"><img id="qr" alt="QR code for your authenticator app"></div>
+      <p class="muted small">Can't scan? Enter this key by hand: <strong id="secret"></strong></p>
+
+      <p>2. Type the 6-digit code your app shows now.</p>
+      <form id="enable-form" novalidate>
+        <label for="code">6-digit code</label>
+        <input id="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+        <button type="submit" id="enable-btn" class="primary">Verify and turn on</button>
+      </form>
+    </div>
+
+    <p id="message" class="message" role="alert"></p>
+  </main>
+  <script src="security.js"></script>
+</body>
+</html>
