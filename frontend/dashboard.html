@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SecurePay - Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <div class="topbar">
+      <h1>SecurePay</h1>
+      <button type="button" id="logout-btn" class="link-btn">Logout</button>
+    </div>
+
+    <p class="muted">Signed in as <strong id="username"></strong></p>
+
+    <div class="balance-box">
+      <span class="muted">Available balance</span>
+      <span id="balance" class="balance">...</span>
+    </div>
+
+    <p class="muted small">Demo app. This is mock money.</p>
+  </main>
+  <script src="dashboard.js"></script>
+</body>
+</html>

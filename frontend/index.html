@@ -1,30 +1,32 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset = "UTF-8">
-    <title>SecurePay</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SecurePay</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <main class="card">
     <h1>SecurePay</h1>
-    <p>Total: $<span id="total">0</span></p>
-    <h2>Add a transaction</h2>
-    <form id="transaction-form">
-        <label for="description">Description</label>
-        <input type="text" id="description" placeholder="e.g. Groceries">
-        <label for="amount">Amount</label>
-        <input type="number" id="amount" placeholder="0.00">
-        <label for="type">Type</label>
-        <select id="type">
-            <option value="income">Income</option>
-            <option value="expense">Expense</option>
-        </select>
-        <button type="submit">Add</button>
+    <p class="muted">Demo app. Mock money only.</p>
+
+    <div class="tabs">
+      <button type="button" id="tab-login" class="tab active">Login</button>
+      <button type="button" id="tab-register" class="tab">Register</button>
+    </div>
+
+    <form id="auth-form" novalidate>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
+
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password">
+
+      <button type="submit" id="submit-btn" class="primary">Login</button>
+      <p id="message" class="message" role="alert"></p>
     </form>
-    <p id="error" style="color: red;"></p>
-    <h2>Transactions</h2>
-    <ul id="transaction-list"></ul>
-    <script src="script.js"></script>
-    
+  </main>
+  <script src="auth.js"></script>
 </body>
 </html>
