@@ -9,7 +9,6 @@ const jwt = require("jsonwebtoken");
 const cookieParser = require("cookie-parser");
 const QRCode = require("qrcode");
 const { authenticator } = require("otplib");
-const { type } = require("os");
 
 authenticator.options = { window: 1 };
 
@@ -70,7 +69,6 @@ if (!userColumns.includes("totp_secret_enc")) {
 if (!userColumns.includes("totp_enabled")) {
   db.exec("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
 }
-
 if (!userColumns.includes("failed_attempts")) {
   db.exec("ALTER TABLE users ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0");
 }
@@ -80,6 +78,40 @@ if (!userColumns.includes("locked_until")) {
 if (!userColumns.includes("last_totp_step")) {
   db.exec("ALTER TABLE users ADD COLUMN last_totp_step INTEGER NOT NULL DEFAULT 0");
 }
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    amount REAL NOT NULL,
+    type TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+  )
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id INTEGER NOT NULL,
+    recipient_id INTEGER NOT NULL,
+    amount_paise INTEGER NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (sender_id) REFERENCES users(id),
+    FOREIGN KEY (recipient_id) REFERENCES users(id)
+  )
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS backup_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    code_hash TEXT NOT NULL,
+    used_at INTEGER,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+  )
+`);
 
 const MAX_ATTEMPTS = 5;
 const LOCK_MS = 15 * 60 * 1000;
@@ -108,7 +140,7 @@ function verifyTotpOnce(user, code) {
   const secret = decryptSecret(user.totp_secret_enc);
   const delta = authenticator.checkDelta(code, secret);
 
-  if (delta === null) {
+  if (delta === null || delta === undefined) {
     return false;
   }
 
@@ -122,30 +154,35 @@ function verifyTotpOnce(user, code) {
   return true;
 }
 
+function hashBackupCode(code) {
+  const clean = code.toLowerCase().replace(/-/g, "");
+  return crypto.createHmac("sha256", TOTP_ENC_KEY).update(clean).digest("hex");
+}
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS transactions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    description TEXT NOT NULL,
-    amount REAL NOT NULL,
-    type TEXT NOT NULL,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id)
-  )
-`);
+function makeBackupCodes(userId) {
+  const codes = [];
+  const insert = db.prepare("INSERT INTO backup_codes (user_id, code_hash) VALUES (?, ?)");
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS transfers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sender_id INTEGER NOT NULL,
-    recipient_id INTEGER NOT NULL,
-    amount_paise INTEGER NOT NULL,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (sender_id) REFERENCES users(id),
-    FOREIGN KEY (recipient_id) REFERENCES users(id)
-  )
-`);
+  const run = db.transaction(function () {
+    db.prepare("DELETE FROM backup_codes WHERE user_id = ?").run(userId);
+    for (let i = 0; i < 10; i++) {
+      const raw = crypto.randomBytes(5).toString("hex");
+      const code = raw.slice(0, 5) + "-" + raw.slice(5);
+      codes.push(code);
+      insert.run(userId, hashBackupCode(code));
+    }
+  });
+
+  run();
+  return codes;
+}
+
+function useBackupCode(userId, code) {
+  const result = db
+    .prepare("UPDATE backup_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL")
+    .run(Date.now(), userId, hashBackupCode(code));
+  return result.changes === 1;
+}
 
 app.use(express.json());
 app.use(cookieParser());
@@ -170,6 +207,20 @@ function requireAuth(req, res, next) {
   }
 }
 
+function setSessionCookie(res, user) {
+  const token = jwt.sign(
+    { id: user.id, username: user.username },
+    JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+
+  res.cookie("token", token, {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 60 * 60 * 1000
+  });
+}
 
 app.post("/api/register", function (req, res) {
   const username = req.body.username;
@@ -196,21 +247,6 @@ app.post("/api/register", function (req, res) {
 
   res.status(201).json({ id: Number(result.lastInsertRowid), username: username });
 });
-
-function setSessionCookie(res, user) {
-  const token = jwt.sign(
-    { id: user.id, username: user.username },
-    JWT_SECRET,
-    { expiresIn: "1h" }
-  );
-
-  res.cookie("token", token, {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
-    maxAge: 60 * 60 * 1000
-  });
-}
 
 app.post("/api/login", function (req, res) {
   const username = req.body.username;
@@ -256,7 +292,6 @@ app.post("/api/login", function (req, res) {
   res.json({ username: user.username });
 });
 
-
 app.post("/api/login/2fa", function (req, res) {
   const code = req.body.code;
   const pendingToken = req.cookies.pending;
@@ -276,8 +311,11 @@ app.post("/api/login/2fa", function (req, res) {
     return res.status(401).json({ error: "Login session expired. Please log in again." });
   }
 
-  if (typeof code !== "string" || !/^\d{6}$/.test(code)) {
-    return res.status(400).json({ error: "Enter the 6-digit code from your app." });
+  const isTotp = typeof code === "string" && /^\d{6}$/.test(code);
+  const isBackup = typeof code === "string" && /^[0-9a-f]{5}-?[0-9a-f]{5}$/i.test(code);
+
+  if (!isTotp && !isBackup) {
+    return res.status(400).json({ error: "Enter the 6-digit code or a backup code." });
   }
 
   const user = db
@@ -292,7 +330,9 @@ app.post("/api/login/2fa", function (req, res) {
     return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
   }
 
-  if (!verifyTotpOnce(user, code)) {
+  const codeOk = isTotp ? verifyTotpOnce(user, code) : useBackupCode(user.id, code);
+
+  if (!codeOk) {
     recordFailure(user.id);
     return res.status(401).json({ error: "Incorrect code." });
   }
@@ -302,8 +342,6 @@ app.post("/api/login/2fa", function (req, res) {
   setSessionCookie(res, user);
   res.json({ username: user.username });
 });
-
-
 
 app.post("/api/logout", function (req, res) {
   res.clearCookie("token");
@@ -320,11 +358,16 @@ app.get("/api/me", requireAuth, function (req, res) {
     return res.status(401).json({ error: "Account not found." });
   }
 
+  const left = db
+    .prepare("SELECT COUNT(*) AS n FROM backup_codes WHERE user_id = ? AND used_at IS NULL")
+    .get(user.id).n;
+
   res.json({
     id: user.id,
     username: user.username,
     balance_paise: user.balance_paise,
-    twofa_enabled: user.totp_enabled === 1
+    twofa_enabled: user.totp_enabled === 1,
+    backup_codes_left: left
   });
 });
 
@@ -381,9 +424,9 @@ app.post("/api/2fa/enable", requireAuth, function (req, res) {
   }
 
   db.prepare("UPDATE users SET totp_enabled = 1 WHERE id = ?").run(user.id);
-  res.json({ enabled: true });
+  const backupCodes = makeBackupCodes(user.id);
+  res.json({ enabled: true, backup_codes: backupCodes });
 });
-
 
 app.post("/api/2fa/disable", requireAuth, function (req, res) {
   const password = req.body.password;
@@ -417,10 +460,9 @@ app.post("/api/2fa/disable", requireAuth, function (req, res) {
 
   clearFailures(user.id);
   db.prepare("UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL WHERE id = ?").run(user.id);
+  db.prepare("DELETE FROM backup_codes WHERE user_id = ?").run(user.id);
   res.json({ enabled: false });
 });
-
-
 
 app.get("/api/transactions", requireAuth, function (req, res) {
   const rows = db

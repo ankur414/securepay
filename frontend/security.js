@@ -12,7 +12,10 @@ const disableForm = document.getElementById("disable-form");
 const disablePassword = document.getElementById("disable-password");
 const disableCode = document.getElementById("disable-code");
 const disableBtn = document.getElementById("disable-btn");
-
+const backupBox = document.getElementById("backup-box");
+const backupList = document.getElementById("backup-list");
+const backupDone = document.getElementById("backup-done");
+const backupCopy = document.getElementById("backup-copy");
 
 function showMessage(text, isError) {
   messageEl.textContent = text;
@@ -47,7 +50,7 @@ async function loadStatus() {
   const me = await response.json();
 
   if (me.twofa_enabled) {
-    statusEl.textContent = "2-step verification is ON.";
+    statusEl.textContent = "2-step verification is ON. Backup codes left: " + me.backup_codes_left + ".";
     startBtn.classList.add("hidden");
     setupBox.classList.add("hidden");
     disableBox.classList.remove("hidden");
@@ -57,7 +60,6 @@ async function loadStatus() {
     disableBox.classList.add("hidden");
   }
 }
-
 
 startBtn.addEventListener("click", async function () {
   showMessage("", true);
@@ -117,7 +119,10 @@ enableForm.addEventListener("submit", async function (event) {
 
     qrEl.removeAttribute("src");
     secretEl.textContent = "";
+    codeInput.value = "";
     showMessage("2-step verification is now on.", false);
+    backupList.textContent = result.data.backup_codes.join("\n");
+    backupBox.classList.remove("hidden");
     await loadStatus();
   } catch (err) {
     showMessage("Network problem. Please try again.", true);
@@ -164,6 +169,48 @@ disableForm.addEventListener("submit", async function (event) {
   } finally {
     disableBtn.disabled = false;
   }
+});
+
+const copyIcon = backupCopy.querySelector(".icon-copy");
+const checkIcon = backupCopy.querySelector(".icon-check");
+let copyTimer = null;
+
+function resetCopyIcon() {
+  checkIcon.classList.add("hidden");
+  copyIcon.classList.remove("hidden");
+  backupCopy.classList.remove("copied");
+}
+
+function showCopied() {
+  copyIcon.classList.add("hidden");
+  checkIcon.classList.remove("hidden");
+  backupCopy.classList.add("copied");
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(resetCopyIcon, 2000);
+}
+
+backupCopy.addEventListener("click", async function () {
+  const text = backupList.textContent;
+
+  try {
+    await navigator.clipboard.writeText(text);
+    showCopied();
+    showMessage("", false);
+  } catch (err) {
+    const range = document.createRange();
+    range.selectNodeContents(backupList);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    showMessage("Couldn't copy automatically. The codes are selected, so press Ctrl+C.", true);
+  }
+});
+
+backupDone.addEventListener("click", function () {
+  backupList.textContent = "";
+  backupBox.classList.add("hidden");
+  resetCopyIcon();
+  showMessage("", false);
 });
 
 

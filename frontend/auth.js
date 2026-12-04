@@ -12,7 +12,6 @@ const codeBack = document.getElementById("code-back");
 const codeMessage = document.getElementById("code-message");
 const tabsEl = document.querySelector(".tabs");
 
-
 let mode = "login";
 
 function setMode(newMode) {
@@ -42,6 +41,23 @@ async function postJson(url, body) {
   }
 
   return { ok: response.ok, data: data };
+}
+
+function showCodeStep() {
+  form.classList.add("hidden");
+  tabsEl.classList.add("hidden");
+  codeForm.classList.remove("hidden");
+  codeMessage.textContent = "";
+  loginCode.value = "";
+  loginCode.focus();
+}
+
+function showPasswordStep() {
+  codeForm.classList.add("hidden");
+  form.classList.remove("hidden");
+  tabsEl.classList.remove("hidden");
+  passwordInput.value = "";
+  messageEl.textContent = "";
 }
 
 form.addEventListener("submit", async function (event) {
@@ -79,29 +95,12 @@ form.addEventListener("submit", async function (event) {
     }
 
     window.location.href = "dashboard.html";
-
   } catch (err) {
     messageEl.textContent = "Network problem. Please try again.";
   } finally {
     submitBtn.disabled = false;
   }
 });
-function showCodeStep() {
-  form.classList.add("hidden");
-  tabsEl.classList.add("hidden");
-  codeForm.classList.remove("hidden");
-  codeMessage.textContent = "";
-  loginCode.value = "";
-  loginCode.focus();
-}
-
-function showPasswordStep() {
-  codeForm.classList.add("hidden");
-  form.classList.remove("hidden");
-  tabsEl.classList.remove("hidden");
-  passwordInput.value = "";
-  messageEl.textContent = "";
-}
 
 codeBack.addEventListener("click", showPasswordStep);
 
@@ -110,8 +109,8 @@ codeForm.addEventListener("submit", async function (event) {
 
   const code = loginCode.value.trim();
 
-  if (!/^\d{6}$/.test(code)) {
-    codeMessage.textContent = "Enter the 6-digit code from your app.";
+  if (!/^\d{6}$/.test(code) && !/^[0-9a-fA-F]{5}-?[0-9a-fA-F]{5}$/.test(code)) {
+    codeMessage.textContent = "Enter the 6-digit code or a backup code.";
     return;
   }
 

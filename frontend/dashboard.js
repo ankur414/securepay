@@ -31,7 +31,7 @@ function showMessage(text, isError) {
   messageEl.textContent = text;
   messageEl.className = isError ? "message" : "message success";
 
-  if(isError && text !==""){
+  if (isError && text !== "") {
     sendForm.reset();
   }
 }
