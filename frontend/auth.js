@@ -5,6 +5,13 @@ const usernameInput = document.getElementById("username");
 const passwordInput = document.getElementById("password");
 const submitBtn = document.getElementById("submit-btn");
 const messageEl = document.getElementById("message");
+const codeForm = document.getElementById("code-form");
+const loginCode = document.getElementById("login-code");
+const codeBtn = document.getElementById("code-btn");
+const codeBack = document.getElementById("code-back");
+const codeMessage = document.getElementById("code-message");
+const tabsEl = document.querySelector(".tabs");
+
 
 let mode = "login";
 
@@ -66,10 +73,63 @@ form.addEventListener("submit", async function (event) {
       return;
     }
 
+    if (loggedIn.data.twofa_required) {
+      showCodeStep();
+      return;
+    }
+
     window.location.href = "dashboard.html";
+
   } catch (err) {
     messageEl.textContent = "Network problem. Please try again.";
   } finally {
     submitBtn.disabled = false;
+  }
+});
+function showCodeStep() {
+  form.classList.add("hidden");
+  tabsEl.classList.add("hidden");
+  codeForm.classList.remove("hidden");
+  codeMessage.textContent = "";
+  loginCode.value = "";
+  loginCode.focus();
+}
+
+function showPasswordStep() {
+  codeForm.classList.add("hidden");
+  form.classList.remove("hidden");
+  tabsEl.classList.remove("hidden");
+  passwordInput.value = "";
+  messageEl.textContent = "";
+}
+
+codeBack.addEventListener("click", showPasswordStep);
+
+codeForm.addEventListener("submit", async function (event) {
+  event.preventDefault();
+
+  const code = loginCode.value.trim();
+
+  if (!/^\d{6}$/.test(code)) {
+    codeMessage.textContent = "Enter the 6-digit code from your app.";
+    return;
+  }
+
+  codeBtn.disabled = true;
+
+  try {
+    const result = await postJson("/api/login/2fa", { code: code });
+
+    if (!result.ok) {
+      codeMessage.textContent = result.data.error || "Verification failed.";
+      loginCode.value = "";
+      return;
+    }
+
+    window.location.href = "dashboard.html";
+  } catch (err) {
+    codeMessage.textContent = "Network problem. Please try again.";
+  } finally {
+    codeBtn.disabled = false;
   }
 });

@@ -107,12 +107,17 @@ function requireAuth(req, res, next) {
   }
 
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
+    const payload = jwt.verify(token, JWT_SECRET);
+    if (payload.purpose) {
+      return res.status(401).json({ error: "Invalid or expired token." });
+    }
+    req.user = payload;
     next();
   } catch (err) {
     return res.status(401).json({ error: "Invalid or expired token." });
   }
 }
+
 
 app.post("/api/register", function (req, res) {
   const username = req.body.username;
@@ -140,25 +145,7 @@ app.post("/api/register", function (req, res) {
   res.status(201).json({ id: Number(result.lastInsertRowid), username: username });
 });
 
-app.post("/api/login", function (req, res) {
-  const username = req.body.username;
-  const password = req.body.password;
-
-  if (typeof username !== "string" || typeof password !== "string") {
-    return res.status(400).json({ error: "Username and password are required." });
-  }
-
-  const user = db
-    .prepare("SELECT id, username, password_hash FROM users WHERE username = ?")
-    .get(username);
-
-  const hashToCheck = user ? user.password_hash : DUMMY_HASH;
-  const passwordMatches = bcrypt.compareSync(password, hashToCheck);
-
-  if (!user || !passwordMatches) {
-    return res.status(401).json({ error: "Invalid username or password." });
-  }
-
+function setSessionCookie(res, user) {
   const token = jwt.sign(
     { id: user.id, username: user.username },
     JWT_SECRET,
@@ -171,12 +158,88 @@ app.post("/api/login", function (req, res) {
     secure: process.env.NODE_ENV === "production",
     maxAge: 60 * 60 * 1000
   });
+}
 
+app.post("/api/login", function (req, res) {
+  const username = req.body.username;
+  const password = req.body.password;
+
+  if (typeof username !== "string" || typeof password !== "string") {
+    return res.status(400).json({ error: "Username and password are required." });
+  }
+
+  const user = db
+    .prepare("SELECT id, username, password_hash, totp_enabled FROM users WHERE username = ?")
+    .get(username);
+
+  const hashToCheck = user ? user.password_hash : DUMMY_HASH;
+  const passwordMatches = bcrypt.compareSync(password, hashToCheck);
+
+  if (!user || !passwordMatches) {
+    return res.status(401).json({ error: "Invalid username or password." });
+  }
+
+  if (user.totp_enabled === 1) {
+    const pending = jwt.sign({ id: user.id, purpose: "2fa" }, JWT_SECRET, { expiresIn: "5m" });
+
+    res.cookie("pending", pending, {
+      httpOnly: true,
+      sameSite: "strict",
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 5 * 60 * 1000
+    });
+
+    return res.json({ twofa_required: true });
+  }
+
+  setSessionCookie(res, user);
   res.json({ username: user.username });
 });
 
+app.post("/api/login/2fa", function (req, res) {
+  const code = req.body.code;
+  const pendingToken = req.cookies.pending;
+
+  if (!pendingToken) {
+    return res.status(401).json({ error: "Login session expired. Please log in again." });
+  }
+
+  let payload;
+  try {
+    payload = jwt.verify(pendingToken, JWT_SECRET);
+  } catch (err) {
+    return res.status(401).json({ error: "Login session expired. Please log in again." });
+  }
+
+  if (payload.purpose !== "2fa") {
+    return res.status(401).json({ error: "Login session expired. Please log in again." });
+  }
+
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: "Enter the 6-digit code from your app." });
+  }
+
+  const user = db
+    .prepare("SELECT id, username, totp_secret_enc, totp_enabled FROM users WHERE id = ?")
+    .get(payload.id);
+
+  if (!user || user.totp_enabled !== 1 || !user.totp_secret_enc) {
+    return res.status(401).json({ error: "Login session expired. Please log in again." });
+  }
+
+  if (!authenticator.check(code, decryptSecret(user.totp_secret_enc))) {
+    return res.status(401).json({ error: "Incorrect code." });
+  }
+
+  res.clearCookie("pending");
+  setSessionCookie(res, user);
+  res.json({ username: user.username });
+});
+
+
 app.post("/api/logout", function (req, res) {
   res.clearCookie("token");
+  res.clearCookie("pending");
   res.json({ ok: true });
 });
 

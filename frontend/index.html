@@ -26,6 +26,17 @@
       <button type="submit" id="submit-btn" class="primary">Login</button>
       <p id="message" class="message" role="alert"></p>
     </form>
+        <form id="code-form" class="hidden" novalidate>
+      <p>Enter the 6-digit code from your authenticator app.</p>
+
+      <label for="login-code">6-digit code</label>
+      <input id="login-code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+
+      <button type="submit" id="code-btn" class="primary">Verify</button>
+      <button type="button" id="code-back" class="link-btn">Back to login</button>
+      <p id="code-message" class="message" role="alert"></p>
+    </form>
+
   </main>
   <script src="auth.js"></script>
 </body>
