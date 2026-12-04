@@ -71,6 +71,58 @@ if (!userColumns.includes("totp_enabled")) {
   db.exec("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
 }
 
+if (!userColumns.includes("failed_attempts")) {
+  db.exec("ALTER TABLE users ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0");
+}
+if (!userColumns.includes("locked_until")) {
+  db.exec("ALTER TABLE users ADD COLUMN locked_until INTEGER NOT NULL DEFAULT 0");
+}
+if (!userColumns.includes("last_totp_step")) {
+  db.exec("ALTER TABLE users ADD COLUMN last_totp_step INTEGER NOT NULL DEFAULT 0");
+}
+
+const MAX_ATTEMPTS = 5;
+const LOCK_MS = 15 * 60 * 1000;
+
+function isLocked(user) {
+  return user.locked_until > Date.now();
+}
+
+function recordFailure(userId) {
+  const row = db.prepare("SELECT failed_attempts FROM users WHERE id = ?").get(userId);
+  const attempts = row.failed_attempts + 1;
+
+  if (attempts >= MAX_ATTEMPTS) {
+    db.prepare("UPDATE users SET failed_attempts = 0, locked_until = ? WHERE id = ?")
+      .run(Date.now() + LOCK_MS, userId);
+  } else {
+    db.prepare("UPDATE users SET failed_attempts = ? WHERE id = ?").run(attempts, userId);
+  }
+}
+
+function clearFailures(userId) {
+  db.prepare("UPDATE users SET failed_attempts = 0, locked_until = 0 WHERE id = ?").run(userId);
+}
+
+function verifyTotpOnce(user, code) {
+  const secret = decryptSecret(user.totp_secret_enc);
+  const delta = authenticator.checkDelta(code, secret);
+
+  if (delta === null) {
+    return false;
+  }
+
+  const step = Math.floor(Date.now() / 30000) + delta;
+
+  if (step <= user.last_totp_step) {
+    return false;
+  }
+
+  db.prepare("UPDATE users SET last_totp_step = ? WHERE id = ?").run(step, user.id);
+  return true;
+}
+
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -169,13 +221,20 @@ app.post("/api/login", function (req, res) {
   }
 
   const user = db
-    .prepare("SELECT id, username, password_hash, totp_enabled FROM users WHERE username = ?")
+    .prepare("SELECT id, username, password_hash, totp_enabled, locked_until FROM users WHERE username = ?")
     .get(username);
 
   const hashToCheck = user ? user.password_hash : DUMMY_HASH;
   const passwordMatches = bcrypt.compareSync(password, hashToCheck);
 
+  if (user && isLocked(user)) {
+    return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
+  }
+
   if (!user || !passwordMatches) {
+    if (user) {
+      recordFailure(user.id);
+    }
     return res.status(401).json({ error: "Invalid username or password." });
   }
 
@@ -192,9 +251,11 @@ app.post("/api/login", function (req, res) {
     return res.json({ twofa_required: true });
   }
 
+  clearFailures(user.id);
   setSessionCookie(res, user);
   res.json({ username: user.username });
 });
+
 
 app.post("/api/login/2fa", function (req, res) {
   const code = req.body.code;
@@ -220,21 +281,28 @@ app.post("/api/login/2fa", function (req, res) {
   }
 
   const user = db
-    .prepare("SELECT id, username, totp_secret_enc, totp_enabled FROM users WHERE id = ?")
+    .prepare("SELECT id, username, totp_secret_enc, totp_enabled, locked_until, last_totp_step FROM users WHERE id = ?")
     .get(payload.id);
 
   if (!user || user.totp_enabled !== 1 || !user.totp_secret_enc) {
     return res.status(401).json({ error: "Login session expired. Please log in again." });
   }
 
-  if (!authenticator.check(code, decryptSecret(user.totp_secret_enc))) {
+  if (isLocked(user)) {
+    return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
+  }
+
+  if (!verifyTotpOnce(user, code)) {
+    recordFailure(user.id);
     return res.status(401).json({ error: "Incorrect code." });
   }
 
+  clearFailures(user.id);
   res.clearCookie("pending");
   setSessionCookie(res, user);
   res.json({ username: user.username });
 });
+
 
 
 app.post("/api/logout", function (req, res) {
@@ -326,23 +394,32 @@ app.post("/api/2fa/disable", requireAuth, function (req, res) {
   }
 
   const user = db
-    .prepare("SELECT id, password_hash, totp_secret_enc, totp_enabled FROM users WHERE id = ?")
+    .prepare("SELECT id, password_hash, totp_secret_enc, totp_enabled, locked_until, last_totp_step FROM users WHERE id = ?")
     .get(req.user.id);
 
   if (!user || user.totp_enabled !== 1 || !user.totp_secret_enc) {
     return res.status(400).json({ error: "2-step verification is not on." });
   }
 
-  const passwordOk = bcrypt.compareSync(password, user.password_hash);
-  const codeOk = authenticator.check(code, decryptSecret(user.totp_secret_enc));
+  if (isLocked(user)) {
+    return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
+  }
 
-  if (!passwordOk || !codeOk) {
+  if (!bcrypt.compareSync(password, user.password_hash)) {
+    recordFailure(user.id);
     return res.status(400).json({ error: "Incorrect password or code." });
   }
 
+  if (!verifyTotpOnce(user, code)) {
+    recordFailure(user.id);
+    return res.status(400).json({ error: "Incorrect password or code." });
+  }
+
+  clearFailures(user.id);
   db.prepare("UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL WHERE id = ?").run(user.id);
   res.json({ enabled: false });
 });
+
 
 
 app.get("/api/transactions", requireAuth, function (req, res) {
