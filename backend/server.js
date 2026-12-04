@@ -15,7 +15,7 @@ authenticator.options = { window: 1 };
 const app = express();
 const PORT = 3000;
 
-// All money is stored as whole paise (100 paise = Rs 1). Never as decimals.
+
 const STARTING_BALANCE_PAISE = 100000;
 const MAX_TRANSFER_PAISE = 100000000;
 
